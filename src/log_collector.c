@@ -70,8 +70,9 @@ void run_worker_process(int channel_id, const char *filepath, int write_fd, ipc_
 
     while (worker_running) {
         int poll_ms = 200;
-        if (ipc->shm_ptr) {
+        if (ipc->shm_ptr && ipc_sem_lock(ipc->semid) == 0) {
             poll_ms = ipc->shm_ptr->poll_interval_ms;
+            ipc_sem_unlock(ipc->semid);
             if (poll_ms < 50) poll_ms = 50;
         }
         usleep((useconds_t)poll_ms * 1000);
@@ -102,8 +103,18 @@ void run_worker_process(int channel_id, const char *filepath, int write_fd, ipc_
                         if (line_pos > 0) {
                             pipe_packet_t pkt;
                             pkt.channel_id = channel_id;
-                            snprintf(pkt.line, MAX_LOG_LINE, "%s", line_acc);
-                            if (write(write_fd, &pkt, sizeof(pkt)) == -1) {
+                            size_t packet_line_len = strlen(line_acc);
+                            if (packet_line_len >= sizeof(pkt.line)) {
+                                packet_line_len = sizeof(pkt.line) - 1;
+                            }
+                            memcpy(pkt.line, line_acc, packet_line_len);
+                            pkt.line[packet_line_len] = '\0';
+                            ssize_t written;
+                            do {
+                                written = write(write_fd, &pkt, sizeof(pkt));
+                            } while (written == -1 && errno == EINTR && worker_running);
+                            if (written != (ssize_t)sizeof(pkt)) {
+                                if (written == -1) perror("write worker packet");
                                 worker_running = 0;
                                 break;
                             }

@@ -3,12 +3,17 @@
 
 #include "common.h"
 #include "ipc_sysv.h"
+#include <limits.h>
 
 /* 파이프를 통해 워커(자식) -> 마스터(부모)로 전달되는 패킷 */
+#define PIPE_PACKET_MAX_BYTES 512
+
 typedef struct {
     int channel_id;
-    char line[MAX_LOG_LINE];
+    char line[PIPE_PACKET_MAX_BYTES - sizeof(int)];
 } pipe_packet_t;
+
+_Static_assert(sizeof(pipe_packet_t) <= PIPE_BUF, "worker pipe packets must be atomic");
 
 /* 디렉터리 내 .log 파일 목록 자동 탐색 */
 int scan_log_files(const char *dir_path, char filenames[][64], int max_files);

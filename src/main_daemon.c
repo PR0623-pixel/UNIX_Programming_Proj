@@ -100,15 +100,27 @@ static int classify_severity(const char *line) {
 static void *pipe_receiver_thread(void *arg) {
     (void)arg;
     pipe_packet_t pkt;
+    size_t packet_bytes = 0;
 
     while (g_daemon_running) {
-        ssize_t n = read(g_pipe_fd[0], &pkt, sizeof(pkt));
-        if (n <= 0) {
-            if (n == -1 && errno == EINTR) continue;
+        ssize_t n = read(g_pipe_fd[0], (char *)&pkt + packet_bytes,
+                         sizeof(pkt) - packet_bytes);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            if (errno != EAGAIN && errno != EWOULDBLOCK) {
+                perror("read worker pipe");
+                break;
+            }
             usleep(50000);
             continue;
         }
-        if ((size_t)n != sizeof(pkt)) continue;
+        if (n == 0) {
+            usleep(50000);
+            continue;
+        }
+        packet_bytes += (size_t)n;
+        if (packet_bytes != sizeof(pkt)) continue;
+        packet_bytes = 0;
 
         int sev = classify_severity(pkt.line);
         int ch = pkt.channel_id;

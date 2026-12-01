@@ -32,9 +32,10 @@
 * **Phase 3: 구역 A — 백엔드 수집기 및 마스터 데몬 (완료)**
   * `src/log_collector.c`: `opendir`/`readdir`로 `.log` 파일 탐색, `fstat()`으로 파일 크기 및 `inode` 변경(로그 로테이션) 감지 후 `lseek()` 기반 증분 읽기.
   * `src/main_daemon.c`: 백그라운드 데몬화(`-d` 옵션, `setsid`/`dup2`), 워커 `fork()`, 수신/분석/명령 처리용 `pthread` 병렬 운영, 100KB 초과 시 `fork` + `execvp("gzip")` 자동 압축 아카이빙.
-* **Phase 4: 구역 B — 관리자 CLI 및 `mmap` 고속 검색기 (팀원 구현 파트)**
-  * `src/log_analyzer.c`: 누적 로그 파일을 `mmap()`으로 메모리에 매핑해 키워드를 고속 검색하고 `/tmp/logwatch/reports/search_report.txt` (`0640`)로 저장.
-  * `src/admin_cli.c`: 공유 메모리 실시간 대시보드 출력, 메시지 큐 기반 임계치 동적 변경 및 긴급 알람 실시간 수신 모드 구현.
+* **Phase 4: 구역 B — 관리자 CLI 및 `mmap` 고속 검색기 (통합 완료)**
+  * `src/log_analyzer.c`: 누적 로그 파일을 `mmap()`으로 매핑해 키워드를 검색하고 선택적으로 `/tmp/logwatch/reports/alert.log` (`0640`)로 저장.
+  * `src/admin_cli.c`: 공유 메모리 대시보드, 메시지 큐 기반 임계치 변경 및 긴급 알람 수신.
+  * `make`에서 `bin/logwatch_cli`도 함께 빌드하며, 공통 IPC 구조체와 API를 사용해 데몬과 연결.
 
 ---
 
@@ -74,6 +75,16 @@ ipcs -a
 ./bin/test_ipc_client
 ```
 
+**③ 관리자 CLI 실행**
+```bash
+# 데몬이 실행 중이면 1~3번 기능도 IPC로 연결됩니다.
+./bin/logwatch_cli
+
+# 데몬 없이도 4번 메뉴의 과거 로그 검색은 사용할 수 있습니다.
+```
+
+검색 결과 저장을 선택하면 `/tmp/logwatch/reports/alert.log`를 새로 작성합니다. `scripts/setup.sh`를 먼저 실행해야 결과 디렉터리가 준비됩니다.
+
 ### 2-3. 심화 IPC 극한 상황 테스트 (동시성 & 복구 검증)
 데몬(`./bin/logwatchd`)이 실행 중인 상태에서 터미널 2에 아래 명령어를 실행합니다.
 
@@ -107,7 +118,11 @@ zcat /tmp/logwatch/archive/web.log.*.gz | tail -n 20
 
 ---
 
-## 3. 구역 B 병합(Merge) 가이드 (팀원 참고용)
-구역 B에서 `include/log_analyzer.h`, `src/log_analyzer.c`, `src/admin_cli.c` 작성이 완료되면 `Makefile`에 아래 타겟만 추가하여 통합합니다.
-* `$(BIN_DIR)/logwatch_cli`: `obj/admin_cli.o`, `obj/log_analyzer.o`, `obj/ipc_sysv.o`, `obj/sys_monitor.o` 링크
-* 공통 헤더(`include/common.h`, `include/ipc_sysv.h`)의 구조체(`ipc_msg_t`, `shared_state_t`)와 함수 시그니처는 수정하지 않고 그대로 호출하여 사용합니다.
+## 3. 관리자 CLI 통합 실행 흐름
+1. `./scripts/setup.sh`로 IPC 키 파일과 로그/결과 디렉터리를 준비합니다.
+2. `make clean && make`로 데몬, 관리자 CLI, IPC 테스트 프로그램을 빌드합니다.
+3. 터미널 1에서 `./bin/logwatchd`, 터미널 2에서 `./bin/logwatch_cli`를 실행합니다.
+4. CLI의 1~3번은 실행 중인 데몬에 연결되고, 4번 로그 검색은 데몬 없이도 실행됩니다.
+5. 종료 시 데몬은 SIGINT/SIGTERM 처리 과정에서 IPC 객체를 정리합니다. CLI는 공유 메모리 연결만 해제하며 서버 IPC 객체는 삭제하지 않습니다.
+
+관리자 CLI는 데몬의 System V IPC 자원에 의존하므로, 두 프로그램은 같은 사용자 권한과 동일한 `/tmp/logwatch/ipc.key`를 기준으로 실행해야 합니다.

@@ -1,47 +1,72 @@
 #include "common.h"
 #include "ipc_sysv.h"
 #include "log_analyzer.h"
+#include <limits.h>
 #include <signal.h>
 
 static volatile sig_atomic_t g_monitor_stop = 0;
+static int g_input_eof = 0;
 
 static void handle_monitor_sigint(int sig) {
     (void)sig;
     g_monitor_stop = 1;
 }
 
-static void clear_stdin_line(void) {
-    int c;
-    while ((c = getchar()) != '\n' && c != EOF) {
-    }
-}
-
 static int read_int_input(const char *prompt, int *out_val) {
+    char input[64];
     printf("%s", prompt);
     fflush(stdout);
 
-    if (scanf("%d", out_val) != 1) {
-        clear_stdin_line();
+    if (fgets(input, sizeof(input), stdin) == NULL) {
+        g_input_eof = 1;
+        return 1;
+    }
+    size_t input_len = strlen(input);
+    if (input_len > 0 && input[input_len - 1] != '\n' && !feof(stdin)) {
+        int c;
+        while ((c = getchar()) != '\n' && c != EOF) {
+        }
+        printf("[WARN] 입력이 너무 깁니다.\n");
+        return -1;
+    }
+
+    char *end = NULL;
+    errno = 0;
+    long value = strtol(input, &end, 10);
+    while (end && (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n')) {
+        end++;
+    }
+    if (end == input || !end || *end != '\0' || errno == ERANGE ||
+        value < INT_MIN || value > INT_MAX) {
         printf("[WARN] 숫자를 정확히 입력해 주세요.\n");
         return -1;
     }
-    clear_stdin_line();
+    *out_val = (int)value;
     return 0;
 }
 
-static void read_line_input(const char *prompt, char *buf, size_t size) {
+static int read_line_input(const char *prompt, char *buf, size_t size) {
     printf("%s", prompt);
     fflush(stdout);
 
     if (fgets(buf, (int)size, stdin) == NULL) {
+        g_input_eof = 1;
         buf[0] = '\0';
-        return;
+        return 1;
     }
 
     size_t len = strlen(buf);
     if (len > 0 && buf[len - 1] == '\n') {
         buf[len - 1] = '\0';
+    } else if (!feof(stdin)) {
+        int c;
+        while ((c = getchar()) != '\n' && c != EOF) {
+        }
+        buf[0] = '\0';
+        printf("[WARN] 입력이 너무 깁니다.\n");
+        return -1;
     }
+    return 0;
 }
 
 static void show_dashboard(ipc_context_t *ctx) {
@@ -166,13 +191,19 @@ static void search_logs_menu(void) {
     char keyword[128];
     int save_flag = 0;
 
-    read_line_input("검색할 로그 파일 경로 (예: " LOG_WATCH_DIR "/web.log): ", filepath, sizeof(filepath));
+    if (read_line_input("검색할 로그 파일 경로 (예: " LOG_WATCH_DIR "/web.log): ",
+                        filepath, sizeof(filepath)) != 0) {
+        return;
+    }
     if (filepath[0] == '\0') {
         printf("[WARN] 파일 경로가 비어 있습니다.\n");
         return;
     }
 
-    read_line_input("검색 키워드 (예: CRITICAL, ERROR, 192.168): ", keyword, sizeof(keyword));
+    if (read_line_input("검색 키워드 (예: CRITICAL, ERROR, 192.168): ",
+                        keyword, sizeof(keyword)) != 0) {
+        return;
+    }
     if (keyword[0] == '\0') {
         printf("[WARN] 키워드가 비어 있습니다.\n");
         return;
@@ -181,8 +212,14 @@ static void search_logs_menu(void) {
     if (read_int_input("매칭 결과를 " REPORT_DIR "/alert.log에 저장할까요? (1: 예, 0: 아니오): ", &save_flag) != 0) {
         return;
     }
+    if (save_flag != 0 && save_flag != 1) {
+        printf("[WARN] 1 또는 0을 입력해 주세요.\n");
+        return;
+    }
 
-    analyze_log_mmap(filepath, keyword, save_flag != 0 ? 1 : 0);
+    if (analyze_log_mmap(filepath, keyword, save_flag) != 0) {
+        printf("[ERROR] 로그 검색에 실패했습니다.\n");
+    }
 }
 
 static void print_cli_menu(void) {
@@ -221,6 +258,9 @@ int main(void) {
         int choice = -1;
         print_cli_menu();
         if (read_int_input("메뉴 선택: ", &choice) != 0) {
+            if (g_input_eof) {
+                running = 0;
+            }
             continue;
         }
 
@@ -255,6 +295,9 @@ int main(void) {
             default:
                 printf("[WARN] 올바른 메뉴 번호를 선택해 주세요.\n\n");
                 break;
+        }
+        if (g_input_eof) {
+            running = 0;
         }
     }
 
