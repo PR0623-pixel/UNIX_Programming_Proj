@@ -1,4 +1,3 @@
-cat << 'EOF' > scripts/log_gen.sh
 #!/usr/bin/env bash
 LOG_DIR="/tmp/logwatch/logs"
 
@@ -28,5 +27,3 @@ while true; do
     echo "[$TS] [$LVL] $MSG" >> "$LOG_DIR/$SVC"
     sleep 0.5
 done
-EOF
-chmod +x scripts/log_gen.sh
