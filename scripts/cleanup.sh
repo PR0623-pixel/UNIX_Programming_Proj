@@ -1,4 +1,3 @@
-cat << 'EOF' > scripts/cleanup.sh
 #!/usr/bin/env bash
 echo "=== 정리 전 System V IPC 상태 ==="
 ipcs -a
@@ -11,5 +10,3 @@ for id in $(ipcs -s | awk -v u="$USER_NAME" '$3==u {print $2}'); do ipcrm -s "$i
 
 echo "=== 정리 후 System V IPC 상태 ==="
 ipcs -a
-EOF
-chmod +x scripts/cleanup.sh
